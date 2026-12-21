@@ -133,6 +133,7 @@ keylease-core/
 | `quote_lease(service_id, requested_calls, duration_secs) -> LeaseQuote` | — | Read-only deposit and expiry `create_lease` would produce, with the same validation. |
 | `preview_settlement(lease_id, verified_calls) -> SettlementPreview` | — | Read-only earned/fee/payout/refund split and challenge deadline `settle_lease` would propose. |
 | `preview_early_cancel(lease_id, verified_calls) -> EarlyCancelPreview` | — | Read-only payout/refund split `approve_early_cancel` would release. |
+| `get_protocol_constants() -> ProtocolConstants` | — | Read-only timing, bound and fee constants compiled into the running Wasm. Never extends a TTL. |
 | `settle_lease(provider, lease_id, verified_calls)` | `provider` | Propose the split: gross earned minus the locked protocol fee to the provider, the rest of the deposit back to the consumer. Opens the 24h challenge window. Emits `lease_settlement_proposed`. |
 | `settle_lease_attested(provider, lease_id, verified_calls, attestation)` | `provider` | Propose a settlement using a signed usage attestation from the service's attestor. Emits `lease_settlement_proposed`. |
 | `settle_lease_threshold_attested(provider, lease_id, verified_calls, attestation)` | `provider` | Propose a settlement for a threshold-attested service using at least `M` distinct valid Ed25519 signatures. |
@@ -293,11 +294,12 @@ stellar contract invoke --id $REGISTRY --network testnet --source-account keylea
      --provider $PROVIDER --rate_per_call 1000000 --endpoint_hash <64_HEX_CHARS>
 ```
 
-Upgrade an existing deployment in place (build → upload → `upgrade` → check
-`version()` against the workspace version):
+Upgrade an existing deployment in place through the propose/execute flow
+(build → upload → `propose_upgrade` → wait 24h → `execute_upgrade` + `migrate`):
 
 ```bash
 ./scripts/upgrade.sh --contract-id C... --admin keylease-admin
+./scripts/upgrade.sh --contract-id C... --admin keylease-admin --execute
 ```
 
 `--send=yes` is required for state-changing calls. Deployed addresses are

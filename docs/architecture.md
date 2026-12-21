@@ -66,6 +66,10 @@ token boundary is a cross-contract call, so the money paths follow
 checks-effects-interactions and are tested against fee-on-transfer and
 re-entrant tokens.
 
+Each deployment uses one escrow token, and the capped protocol fee is charged
+only on provider earnings. The [ADR](design/286-single-escrow-token-and-fee-model.md)
+records the decision, the rejected alternatives and the limits.
+
 ### Consumers of the ledger
 
 There is no privileged off-chain service. Anyone can observe the protocol using
@@ -292,6 +296,7 @@ explicit bump entry points are the only way to keep such state alive.
 | `get_pending_admin` | `PendingAdmin` (instance) | no |
 | `get_token` | `Token` (instance) | no |
 | `get_protocol_fee` | `ProtocolFeeBps`, `FeeRecipient` (instance) | no |
+| `get_protocol_constants` | none (compiled constants) | no |
 | `get_pending_upgrade` | `PendingUpgrade` (instance) | no |
 | `version` | contract metadata only | no |
 | `schema_version` | `SchemaVersion` (instance) | no |

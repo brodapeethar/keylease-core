@@ -474,3 +474,41 @@ pub struct ChallengePage {
     /// No candidates remain beyond this page.
     pub done: bool,
 }
+
+/// Public timing, bound and fee constants compiled into the running Wasm.
+///
+/// Returned by [`crate::KeyLeaseRegistry::get_protocol_constants`] so
+/// integrators read the live values instead of hardcoding numbers from docs
+/// that can drift after an upgrade.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolConstants {
+    /// Seconds after lease expiry during which only the provider may settle.
+    pub settle_grace_period_secs: u64,
+    /// Seconds after a settlement proposal during which the consumer may challenge.
+    pub challenge_window_secs: u64,
+    /// Seconds between proposing and executing a Wasm upgrade.
+    pub upgrade_delay_secs: u64,
+    /// Seconds a pending admin transfer remains acceptable.
+    pub admin_transfer_window_secs: u64,
+    /// Maximum lease duration in seconds.
+    pub max_lease_duration_secs: u64,
+    /// Maximum escrow deposit for one lease, in token base units.
+    pub max_lease_deposit: i128,
+    /// Maximum per-call rate a service may publish, in token base units.
+    pub max_rate_per_call: i128,
+    /// Maximum protocol fee in basis points.
+    pub max_protocol_fee_bps: u32,
+    /// Basis-point denominator for protocol fee rates.
+    pub basis_points_denominator: u32,
+    /// Maximum page size for paged views, in entries.
+    pub max_page_size: u32,
+    /// Maximum leases in one atomic refund batch.
+    pub max_revoke_batch: u32,
+    /// Maximum services in one atomic TTL bump batch.
+    pub max_bump_batch: u32,
+    /// Maximum settlements in one atomic finalization batch.
+    pub max_finalize_batch: u32,
+    /// Maximum keys in one threshold attestor set.
+    pub max_attestor_set_size: u32,
+}

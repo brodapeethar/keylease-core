@@ -7119,7 +7119,7 @@ fn test_fresh_counters_start_at_zero_and_move_only_on_success() {
 /// Every published error code with the variant it names, in order. This is the
 /// table in `docs/contract-reference.md`; the two must change together, and only
 /// by appending.
-const ERROR_ABI: [(u32, Error); 57] = [
+const ERROR_ABI: [(u32, Error); 58] = [
     (1, Error::AlreadyInitialized),
     (2, Error::NotInitialized),
     (3, Error::Unauthorized),
@@ -7177,6 +7177,7 @@ const ERROR_ABI: [(u32, Error); 57] = [
     (55, Error::DuplicateLeaseId),
     (56, Error::DuplicateServiceId),
     (57, Error::ServiceLimitExceeded),
+    (58, Error::InvalidAttestorKey),
 ];
 
 #[test]
@@ -11060,6 +11061,93 @@ fn test_set_service_attestor_emits_event_on_set_rotate_and_clear() {
             attestor: None,
         },
     );
+    assert_eq!(ctx.registry.get_service_attestor(&service_id), None);
+}
+
+#[test]
+fn test_set_service_attestor_rejects_zero_key_and_keeps_valid_and_clear_paths() {
+    let env = Env::default();
+    let ctx = setup(&env);
+    let service_id = register_default_service(&env, &ctx);
+    let zero = BytesN::from_array(&env, &[0u8; 32]);
+
+    // An all-zero key cannot verify any Ed25519 signature, so it is rejected
+    // without writing storage or emitting an event.
+    assert_eq!(
+        ctx.registry
+            .try_set_service_attestor(&ctx.provider, &service_id, &Some(zero)),
+        Err(Ok(Error::InvalidAttestorKey))
+    );
+    assert_eq!(ctx.registry.get_service_attestor(&service_id), None);
+    assert!(env.events().all().events().is_empty());
+
+    // A valid nonzero key still configures the attestor.
+    let valid = attestor_key(&env, &ATTESTOR_A);
+    ctx.registry
+        .set_service_attestor(&ctx.provider, &service_id, &valid);
+    assert_eq!(ctx.registry.get_service_attestor(&service_id), valid);
+
+    // One nonzero byte anywhere is enough to be a real key.
+    let mut single_nonzero = [0u8; 32];
+    single_nonzero[31] = 1;
+    let single_key = Some(BytesN::from_array(&env, &single_nonzero));
+    ctx.registry
+        .set_service_attestor(&ctx.provider, &service_id, &single_key);
+    assert_eq!(ctx.registry.get_service_attestor(&service_id), single_key);
+
+    // None still clears the attestor.
+    ctx.registry
+        .set_service_attestor(&ctx.provider, &service_id, &None);
+    assert_eq!(ctx.registry.get_service_attestor(&service_id), None);
+}
+
+#[test]
+fn test_protocol_constants_view_pins_every_constant_without_ttl_extension() {
+    let env = Env::default();
+    let ctx = setup(&env);
+    let service_id = register_default_service(&env, &ctx);
+    advance_until_bump_is_due(&env, LEDGER_BUMP_EXTEND);
+
+    let constants = ctx.registry.get_protocol_constants();
+    assert_eq!(
+        constants,
+        crate::ProtocolConstants {
+            settle_grace_period_secs: crate::SETTLE_GRACE_PERIOD_SECS,
+            challenge_window_secs: crate::CHALLENGE_WINDOW_SECS,
+            upgrade_delay_secs: crate::UPGRADE_DELAY_SECS,
+            admin_transfer_window_secs: crate::ADMIN_TRANSFER_WINDOW_SECS,
+            max_lease_duration_secs: crate::MAX_LEASE_DURATION_SECS,
+            max_lease_deposit: crate::MAX_LEASE_DEPOSIT,
+            max_rate_per_call: crate::MAX_RATE_PER_CALL,
+            max_protocol_fee_bps: crate::MAX_PROTOCOL_FEE_BPS,
+            basis_points_denominator: crate::BASIS_POINTS_DENOMINATOR,
+            max_page_size: crate::MAX_PAGE_SIZE,
+            max_revoke_batch: crate::MAX_REVOKE_BATCH,
+            max_bump_batch: crate::MAX_BUMP_BATCH,
+            max_finalize_batch: crate::MAX_FINALIZE_BATCH,
+            max_attestor_set_size: crate::MAX_ATTESTOR_SET_SIZE,
+        }
+    );
+    assert_eq!(constants.settle_grace_period_secs, 86_400);
+    assert_eq!(constants.challenge_window_secs, 86_400);
+    assert_eq!(constants.upgrade_delay_secs, 86_400);
+    assert_eq!(constants.admin_transfer_window_secs, 604_800);
+    assert_eq!(constants.max_lease_duration_secs, 2_592_000);
+    assert_eq!(constants.max_lease_deposit, 1_000_000_000_000);
+    assert_eq!(constants.max_rate_per_call, 1_000_000_000_000);
+    assert_eq!(constants.max_protocol_fee_bps, 1_000);
+    assert_eq!(constants.basis_points_denominator, 10_000);
+    assert_eq!(constants.max_page_size, 100);
+    assert_eq!(constants.max_revoke_batch, 12);
+    assert_eq!(constants.max_bump_batch, 20);
+    assert_eq!(constants.max_finalize_batch, 5);
+    assert_eq!(constants.max_attestor_set_size, 16);
+
+    // The view is pure: it reads no storage and extends no TTL.
+    let (bumps, writes, rent) = last_invocation(&env);
+    assert_eq!(bumps, 0, "get_protocol_constants extended a storage TTL");
+    assert_eq!(writes, 0, "get_protocol_constants wrote the ledger");
+    assert_eq!(rent, 0, "get_protocol_constants charged the caller rent");
     assert_eq!(ctx.registry.get_service_attestor(&service_id), None);
 }
 

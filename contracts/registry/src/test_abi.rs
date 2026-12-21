@@ -59,6 +59,7 @@ fn collect_spec_entries() -> Vec<ScSpecEntry> {
         crate::KeyLeaseRegistry::spec_xdr_version().to_vec(),
         crate::KeyLeaseRegistry::spec_xdr_schema_version().to_vec(),
         crate::KeyLeaseRegistry::spec_xdr_code_schema_version().to_vec(),
+        crate::KeyLeaseRegistry::spec_xdr_get_protocol_constants().to_vec(),
         crate::KeyLeaseRegistry::spec_xdr_service_count().to_vec(),
         crate::KeyLeaseRegistry::spec_xdr_lease_count().to_vec(),
         crate::KeyLeaseRegistry::spec_xdr_get_service().to_vec(),
@@ -104,6 +105,8 @@ fn collect_spec_entries() -> Vec<ScSpecEntry> {
     entries.push(
         ScSpecEntry::from_xdr(crate::EarlyCancelPreview::spec_xdr(), Limits::none()).unwrap(),
     );
+    entries
+        .push(ScSpecEntry::from_xdr(crate::ProtocolConstants::spec_xdr(), Limits::none()).unwrap());
 
     // Events
     let events: Vec<Vec<u8>> = vec![

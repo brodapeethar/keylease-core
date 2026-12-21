@@ -142,4 +142,7 @@ pub enum Error {
     DuplicateServiceId = 56,
     /// Requested calls or duration exceeds the service's configured lease limits.
     ServiceLimitExceeded = 57,
+    /// The single-key attestor public key is all zeroes, which cannot verify
+    /// any Ed25519 signature and would block every attested settlement.
+    InvalidAttestorKey = 58,
 }

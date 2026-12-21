@@ -122,9 +122,9 @@ pub use crate::storage::SCHEMA_VERSION;
 pub use crate::types::{
     AttestorSet, AttestorSignature, BundleSettlement, CancelRequest, ChallengePage,
     EarlyCancelPreview, Lease, LeaseBundle, LeasePage, LeaseQuote, LeaseStatus,
-    PendingAdminTransfer, PendingUpgrade, ProviderServicePage, Service, ServiceLimits, ServicePage,
-    ServiceStats, Settlement, SettlementFee, SettlementPreview, SettlementState,
-    ThresholdUsageAttestation, UsageAttestation,
+    PendingAdminTransfer, PendingUpgrade, ProtocolConstants, ProviderServicePage, Service,
+    ServiceLimits, ServicePage, ServiceStats, Settlement, SettlementFee, SettlementPreview,
+    SettlementState, ThresholdUsageAttestation, UsageAttestation,
 };
 
 // On-chain contract metadata, readable from the ledger without the source.
@@ -868,7 +868,9 @@ impl KeyLeaseRegistry {
     /// Opt a service into, out of, or onto a different settlement attestor.
     /// Only the owning provider may call this.
     ///
-    /// `attestor` is an ed25519 public key. Once set, this service's leases can
+    /// `attestor` is an ed25519 public key. An all-zero key is rejected with
+    /// [`Error::InvalidAttestorKey`] because it cannot verify any Ed25519
+    /// signature. Once set, this service's leases can
     /// only be settled through [`KeyLeaseRegistry::settle_lease_attested`] with a payload
     /// signed by that key; [`KeyLeaseRegistry::settle_lease`] fails with
     /// `AttestationRequired`. Passing `None` removes the requirement and restores
@@ -899,6 +901,12 @@ impl KeyLeaseRegistry {
         let service = storage::get_service(&env, service_id)?;
         if service.provider != provider {
             return Err(Error::Unauthorized);
+        }
+
+        if let Some(ref key) = attestor {
+            if key.to_array() == [0u8; 32] {
+                return Err(Error::InvalidAttestorKey);
+            }
         }
 
         storage::set_service_attestor(&env, service_id, attestor.as_ref());
@@ -2136,6 +2144,31 @@ impl KeyLeaseRegistry {
     /// Pure read.
     pub fn code_schema_version(_env: Env) -> u32 {
         SCHEMA_VERSION
+    }
+
+    /// Return every public timing, bound and fee constant compiled into the
+    /// running Wasm.
+    ///
+    /// Readers use this instead of hardcoding values from documentation that
+    /// can drift after an upgrade. Pure read: reads no storage and extends no
+    /// TTL.
+    pub fn get_protocol_constants(_env: Env) -> ProtocolConstants {
+        ProtocolConstants {
+            settle_grace_period_secs: SETTLE_GRACE_PERIOD_SECS,
+            challenge_window_secs: CHALLENGE_WINDOW_SECS,
+            upgrade_delay_secs: UPGRADE_DELAY_SECS,
+            admin_transfer_window_secs: ADMIN_TRANSFER_WINDOW_SECS,
+            max_lease_duration_secs: MAX_LEASE_DURATION_SECS,
+            max_lease_deposit: MAX_LEASE_DEPOSIT,
+            max_rate_per_call: MAX_RATE_PER_CALL,
+            max_protocol_fee_bps: MAX_PROTOCOL_FEE_BPS,
+            basis_points_denominator: BASIS_POINTS_DENOMINATOR,
+            max_page_size: MAX_PAGE_SIZE,
+            max_revoke_batch: MAX_REVOKE_BATCH,
+            max_bump_batch: MAX_BUMP_BATCH,
+            max_finalize_batch: MAX_FINALIZE_BATCH,
+            max_attestor_set_size: MAX_ATTESTOR_SET_SIZE,
+        }
     }
 
     /// Number of calls still available on a lease (zero once settled/expired).

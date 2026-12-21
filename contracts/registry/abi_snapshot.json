@@ -392,7 +392,7 @@
   },
   {
     "function_v0": {
-      "doc": "Opt a service into, out of, or onto a different settlement attestor.\\nOnly the owning provider may call this.\\n\\n`attestor` is an ed25519 public key. Once set, this service's leases can\\nonly be settled through [`KeyLeaseRegistry::settle_lease_attested`] with a payload\\nsigned by that key; [`KeyLeaseRegistry::settle_lease`] fails with\\n`AttestationRequired`. Passing `None` removes the requirement and restores\\nthe default trust model, so the no-attestor mode is one call away at all\\ntimes.\\n\\nOpting in or out takes effect for **every** unsettled lease of the\\nservice, not only for leases created afterwards: the requirement lives on\\nthe service, so a provider that mints leases and then opts in must have\\nthose leases attested too (or let the consumer reclaim them after the\\ngrace window). Opting out is the reverse and is always permitted, which\\nmeans a provider cannot strand a lease behind an attestor that stops\\nanswering: it can, and eventually must, choose between attesting and\\ndropping the requirement.\\n\\nThe attestor is ",
+      "doc": "Opt a service into, out of, or onto a different settlement attestor.\\nOnly the owning provider may call this.\\n\\n`attestor` is an ed25519 public key. An all-zero key is rejected with\\n[`Error::InvalidAttestorKey`] because it cannot verify any Ed25519\\nsignature. Once set, this service's leases can\\nonly be settled through [`KeyLeaseRegistry::settle_lease_attested`] with a payload\\nsigned by that key; [`KeyLeaseRegistry::settle_lease`] fails with\\n`AttestationRequired`. Passing `None` removes the requirement and restores\\nthe default trust model, so the no-attestor mode is one call away at all\\ntimes.\\n\\nOpting in or out takes effect for **every** unsettled lease of the\\nservice, not only for leases created afterwards: the requirement lives on\\nthe service, so a provider that mints leases and then opts in must have\\nthose leases attested too (or let the consumer reclaim them after the\\ngrace window). Opting out is the reverse and is always permitted, which\\nmeans a provider cannot strand a lease behind an attestor that stops\\na",
       "name": "set_service_attestor",
       "inputs": [
         {
@@ -1216,6 +1216,20 @@
       "inputs": [],
       "outputs": [
         "u32"
+      ]
+    }
+  },
+  {
+    "function_v0": {
+      "doc": "Return every public timing, bound and fee constant compiled into the\\nrunning Wasm.\\n\\nReaders use this instead of hardcoding values from documentation that\\ncan drift after an upgrade. Pure read: reads no storage and extends no\\nTTL.",
+      "name": "get_protocol_constants",
+      "inputs": [],
+      "outputs": [
+        {
+          "udt": {
+            "name": "ProtocolConstants"
+          }
+        }
       ]
     }
   },
@@ -2105,6 +2119,85 @@
           "doc": "Calls the preview assumes were served.",
           "name": "verified_calls",
           "type_": "u32"
+        }
+      ]
+    }
+  },
+  {
+    "udt_struct_v0": {
+      "doc": "Public timing, bound and fee constants compiled into the running Wasm.\\n\\nReturned by [`crate::KeyLeaseRegistry::get_protocol_constants`] so\\nintegrators read the live values instead of hardcoding numbers from docs\\nthat can drift after an upgrade.",
+      "lib": "",
+      "name": "ProtocolConstants",
+      "fields": [
+        {
+          "doc": "Seconds a pending admin transfer remains acceptable.",
+          "name": "admin_transfer_window_secs",
+          "type_": "u64"
+        },
+        {
+          "doc": "Basis-point denominator for protocol fee rates.",
+          "name": "basis_points_denominator",
+          "type_": "u32"
+        },
+        {
+          "doc": "Seconds after a settlement proposal during which the consumer may challenge.",
+          "name": "challenge_window_secs",
+          "type_": "u64"
+        },
+        {
+          "doc": "Maximum keys in one threshold attestor set.",
+          "name": "max_attestor_set_size",
+          "type_": "u32"
+        },
+        {
+          "doc": "Maximum services in one atomic TTL bump batch.",
+          "name": "max_bump_batch",
+          "type_": "u32"
+        },
+        {
+          "doc": "Maximum settlements in one atomic finalization batch.",
+          "name": "max_finalize_batch",
+          "type_": "u32"
+        },
+        {
+          "doc": "Maximum escrow deposit for one lease, in token base units.",
+          "name": "max_lease_deposit",
+          "type_": "i128"
+        },
+        {
+          "doc": "Maximum lease duration in seconds.",
+          "name": "max_lease_duration_secs",
+          "type_": "u64"
+        },
+        {
+          "doc": "Maximum page size for paged views, in entries.",
+          "name": "max_page_size",
+          "type_": "u32"
+        },
+        {
+          "doc": "Maximum protocol fee in basis points.",
+          "name": "max_protocol_fee_bps",
+          "type_": "u32"
+        },
+        {
+          "doc": "Maximum per-call rate a service may publish, in token base units.",
+          "name": "max_rate_per_call",
+          "type_": "i128"
+        },
+        {
+          "doc": "Maximum leases in one atomic refund batch.",
+          "name": "max_revoke_batch",
+          "type_": "u32"
+        },
+        {
+          "doc": "Seconds after lease expiry during which only the provider may settle.",
+          "name": "settle_grace_period_secs",
+          "type_": "u64"
+        },
+        {
+          "doc": "Seconds between proposing and executing a Wasm upgrade.",
+          "name": "upgrade_delay_secs",
+          "type_": "u64"
         }
       ]
     }
@@ -3468,6 +3561,11 @@
           "doc": "Requested calls or duration exceeds the service's configured lease limits.",
           "name": "ServiceLimitExceeded",
           "value": 57
+        },
+        {
+          "doc": "The single-key attestor public key is all zeroes, which cannot verify\\nany Ed25519 signature and would block every attested settlement.",
+          "name": "InvalidAttestorKey",
+          "value": 58
         }
       ]
     }

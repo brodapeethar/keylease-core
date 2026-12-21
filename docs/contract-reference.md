@@ -35,7 +35,7 @@ token (checks-effects-interactions).
 `rate_per_call`, `locked_deposit`, `payout` and `refund` are `i128` amounts in
 the escrow token's **smallest unit** — base units, never whole tokens and never
 XLM. The contract does not convert, scale or round: it multiplies and adds
-integers. A lease therefore locks `rate_per_call × allocated_calls` base units,
+integers. A lease therefore locks `rate_per_call x allocated_calls` base units,
 and reading that integer as XLM is the most common integration mistake.
 
 ### Native SAC (XLM)
@@ -56,7 +56,7 @@ rate_per_call = 1,000,000 stroops
              = 1,000,000 / 10,000,000 XLM
              = 0.1 XLM per call
 
-500 calls -> locked_deposit = 1,000,000 × 500
+500 calls -> locked_deposit = 1,000,000 x 500
                             = 500,000,000 stroops
                             = 50 XLM
 ```
@@ -108,6 +108,30 @@ With a 10% protocol fee configured, a proposal for 320 verified calls splits as
 See [protocol.md — Challenged settlement with a protocol fee](protocol.md#challenged-settlement-with-a-protocol-fee-worked-example)
 for the full tables and error codes.
 
+### Protocol fee rounding
+
+`calculate_protocol_fee` computes the fee on the gross earned amount
+(`rate_per_call x verified_calls`) in basis points and rounds **down** to a
+whole token unit:
+
+```text
+fee = floor(earned x fee_bps / 10_000)
+```
+
+- `fee_bps` is capped at `MAX_PROTOCOL_FEE_BPS` (1,000 bps = 10%); higher
+  values return `FeeTooHigh`.
+- Rounding favors the provider and the consumer: the fee only shrinks, and the
+  consumer refund is never reduced by the fee.
+- Small earned amounts can round to a zero fee.
+- Revoked leases and upheld challenges pay no fee.
+
+| Earned (base units) | fee_bps | Fee | Provider receives | Consumer refund |
+| --- | --- | --- | --- | --- |
+| 0 | 1_000 | 0 | 0 | locked_deposit |
+| 1 | 1_000 | 0 | 1 | locked_deposit − 1 |
+| 10_000 | 1 | 1 | 9_999 | locked_deposit − 10_000 |
+| 320_000_000 | 1_000 | 32_000_000 | 288_000_000 | 180_000_000 |
+
 ## Constants
 
 Eleven values decide how much money a lease may lock, how much a service may
@@ -122,7 +146,7 @@ the source stays authoritative.
 | Constant | Value | Unit | Defined in | What it constrains |
 | --- | --- | --- | --- | --- |
 | `MAX_LEASE_DURATION_SECS` | `2_592_000` | seconds of lease term (= 30 days) | `lib.rs` | **caller input**: `create_lease.duration_secs` |
-| `MAX_LEASE_DEPOSIT` | `1_000_000_000_000` | escrow-token base units (= 100,000 of a 7-decimal token) | `lib.rs` | **caller input**: the `rate_per_call × requested_calls` product |
+| `MAX_LEASE_DEPOSIT` | `1_000_000_000_000` | escrow-token base units (= 100,000 of a 7-decimal token) | `lib.rs` | **caller input**: the `rate_per_call x requested_calls` product |
 | `MAX_RATE_PER_CALL` | `1_000_000_000_000` | escrow-token base units per call | `lib.rs` | **caller input**: `register_service.rate_per_call` |
 | `MAX_PROTOCOL_FEE_BPS` | `1_000` | basis points (= 10%) | `lib.rs` | **admin input**: `set_protocol_fee.fee_bps` |
 | `BASIS_POINTS_DENOMINATOR` | `10_000` | basis points (= 100%) | `lib.rs` | nothing directly: the fee-rate denominator |
@@ -181,7 +205,7 @@ See [protocol.md — Storage and lifetime](protocol.md#storage-and-lifetime).
 
 ### `MAX_LEASE_DEPOSIT = 1_000_000_000_000` — escrow-token base units
 
-**Why it exists:** `required_deposit` is `rate_per_call × requested_calls`, so one
+**Why it exists:** `required_deposit` is `rate_per_call x requested_calls`, so one
 extra zero in either argument multiplies straight into an escrow transfer.
 Checked arithmetic only refuses a product that does not fit `i128`; it cannot
 tell a deliberate wholesale lease from a fat-fingered one, and it cannot see a
@@ -228,8 +252,8 @@ one-call lease is already past the deposit cap.
 **Bounded range:** `0 < rate_per_call ≤ 1_000_000_000_000`; above it,
 `RateTooHigh` (37). The value is `MAX_LEASE_DEPOSIT` itself, which buys two
 properties at once — every listed service can fund at least its smallest lease,
-and the worst legal `rate_per_call × requested_calls` is
-`1_000_000_000_000 × u32::MAX` ≈ 4.3 × 10^21, below 2^72 and so inside `i128` by
+and the worst legal `rate_per_call x requested_calls` is
+`1_000_000_000_000 x u32::MAX` ≈ 4.3 x 10^21, below 2^72 and so inside `i128` by
 roughly 10^17.
 
 **Entry points:** [`register_service`](#register_service) enforces it at the
@@ -452,6 +476,7 @@ Generated from `contracts/registry/abi_snapshot.json` via
 | `version` | `() -> String` | Version string embedded in the Wasm by `contractmeta!`. |
 | `schema_version` | `() -> Result<u32, Error>` | Storage schema the stored data conforms to. |
 | `code_schema_version` | `() -> u32` | Storage schema the running Wasm was built for (`SCHEMA_VERSION`). |
+| `get_protocol_constants` | `() -> ProtocolConstants` | Return every public timing, bound and fee constant compiled into the running Wasm. |
 | `service_count` | `() -> u64` | Total number of services registered. |
 | `lease_count` | `() -> u64` | Total number of leases ever created. |
 | `get_service` | `(service_id: u64) -> Result<Service, Error>` | Fetch a registered service. |
@@ -738,7 +763,7 @@ active flag, or transfer a lease deposit.
 | Lease requests and records | `set_usage_delegate`, `request_early_cancel`, `withdraw_early_cancel`, `reject_early_cancel`, `transfer_lease`, `settle_lease`, `settle_lease_attested`, `challenge_settlement`, `cancel_challenge` | None. Settlement calls only propose a split; no funds move until a release call. | None |
 | Settlement and refund releases | `approve_early_cancel`, `finalize_settlement`, `resolve_challenge`, `revoke_expired_lease`, `revoke_expired_leases` | Yes, only the amount dictated by the stored lease and settlement rules; no arbitrary recipient can be supplied. | None |
 | Storage maintenance | `bump_service`, `bump_lease` | None; the caller pays the storage rent for an eligible TTL extension. | None |
-| Read-only views | `get_usage_delegate`, `get_active_services`, `get_challenged_leases`, `get_admin`, `get_pending_admin`, `get_token`, `get_protocol_fee`, `get_pending_upgrade`, `version`, `schema_version`, `code_schema_version`, `service_count`, `lease_count`, `get_service`, `services_for_provider`, `get_lease`, `get_lease_bundle`, `quote_lease`, `preview_settlement`, `preview_early_cancel`, `lease_status`, `service_stats`, `remaining_calls`, `locked_balance`, `get_settlement`, `is_paused`, `get_services`, `get_leases` | None; the bundle never extends TTLs. Legacy settlement reads may refresh settlement and fee TTLs. | None |
+| Read-only views | `get_usage_delegate`, `get_active_services`, `get_challenged_leases`, `get_admin`, `get_pending_admin`, `get_token`, `get_protocol_fee`, `get_protocol_constants`, `get_pending_upgrade`, `version`, `schema_version`, `code_schema_version`, `service_count`, `lease_count`, `get_service`, `services_for_provider`, `get_lease`, `get_lease_bundle`, `quote_lease`, `preview_settlement`, `preview_early_cancel`, `lease_status`, `service_stats`, `remaining_calls`, `locked_balance`, `get_settlement`, `is_paused`, `get_services`, `get_leases` | None; the bundle never extends TTLs. Legacy settlement reads may refresh settlement and fee TTLs. | None |
 
 All unblocked entry points still enforce their ordinary authorization,
 preconditions, schema checks, and errors. In particular, the admin can still
@@ -794,7 +819,7 @@ Publish a new leasable service.
 - **Errors:** `InvalidRate`, `RateTooHigh`, `InvalidEndpointHash`, `Overflow`.
 - **Notes:** the rate bound is enforced where the price is published, not where
   it is spent, so no consumer can ever be quoted a `rate_per_call` whose
-  deposit (`rate × allocated_calls`) is not representable in `i128`. Because
+  deposit (`rate x allocated_calls`) is not representable in `i128`. Because
   `MAX_RATE_PER_CALL` equals `MAX_LEASE_DEPOSIT` and a lease is at least one
   call, a service can also never be listed at a price no lease can fund.
 
@@ -868,10 +893,12 @@ service's leases.
 - **State:** sets or clears `ServiceAttestor(service_id)`.
 - **Events:** `service_attestor_set { schema_version, service_id, provider,
   attestor }`.
-- **Errors:** `ServiceNotFound`, `Unauthorized`, `SchemaMigrationRequired`,
-  `SchemaVersionUnsupported`.
+- **Errors:** `ServiceNotFound`, `Unauthorized`, `InvalidAttestorKey`,
+  `SchemaMigrationRequired`, `SchemaVersionUnsupported`.
 - **Notes:** when `Some(key)` is set, `settle_lease` returns
-  `AttestationRequired` and settlements must use `settle_lease_attested`. Passing
+  `AttestationRequired` and settlements must use `settle_lease_attested`. An
+  all-zero 32-byte key fails with `InvalidAttestorKey` because it cannot verify
+  any Ed25519 signature. Passing
   `None` disables the requirement for every unsettled lease on the service.
 
 ### `set_service_attestors`
@@ -974,10 +1001,10 @@ Lock a deposit and mint a time-bound lease.
 - **Caller / auth:** `consumer` must authorize.
 - **Trigger:** a developer purchases metered access.
 - **Preconditions:** `requested_calls > 0`, `0 < duration_secs ≤
-  MAX_LEASE_DURATION_SECS`, `rate_per_call × requested_calls ≤
+  MAX_LEASE_DURATION_SECS`, `rate_per_call x requested_calls ≤
   MAX_LEASE_DEPOSIT`, the service exists and `is_active`, and `Token` is
   set.
-- **Effects:** `transfer(consumer → contract, rate_per_call × requested_calls)`,
+- **Effects:** `transfer(consumer → contract, rate_per_call x requested_calls)`,
   all in the escrow token's smallest unit (see
   [Rate units and stroops](#rate-units-and-stroops)).
 - **Returns:** the new `lease_id` (monotonic, starts at `1`).
@@ -1002,10 +1029,26 @@ without a separate mapping. All zeroes means no reference — the value plain
 signatures are unchanged.
 
 The deposit is bounded twice, and the two rejections mean different things.
-`Overflow` says `rate_per_call × requested_calls` does not fit `i128`.
+`Overflow` says `rate_per_call x requested_calls` does not fit `i128`.
 `DepositTooLarge` says it fits and is still more than one lease may lock. The
 bound is checked after the multiplication and before the lease id is allocated
 or the token is called, so a rejected lease moves nothing and consumes no id.
+
+### `create_lease_with_reference`
+
+```rust
+pub fn create_lease_with_reference(
+    env: Env,
+    consumer: Address,
+    service_id: u64,
+    requested_calls: u32,
+    duration_secs: u64,
+    reference_hash: BytesN<32>,
+) -> Result<u64, Error>
+```
+
+Identical to `create_lease` except the consumer-chosen 32-byte
+`reference_hash` is stored on the lease and emitted in `lease_created`.
 
 ### `request_early_cancel`
 
@@ -1084,8 +1127,8 @@ balance immediately.
 - **Caller / auth:** `provider`, and it must own the lease's service.
 - **Preconditions:** a request is pending, the lease is not settled, and
   `verified_calls ≤ allocated_calls`.
-- **Effects:** `payout = rate_per_call × verified_calls`, `refund = rate_per_call
-  × (allocated_calls − verified_calls)`, both checked; `payout + refund` must
+- **Effects:** `payout = rate_per_call x verified_calls`, `refund = rate_per_call
+  x (allocated_calls − verified_calls)`, both checked; `payout + refund` must
   equal `locked_deposit`. Persists `used_calls`, `settled = true`, removes the
   request, then transfers the payout and refund.
 - **Events:** `lease_cancelled { lease_id, provider, consumer, verified_calls,
@@ -1122,7 +1165,7 @@ employer, a treasury, or a build system paying for a team member).
 - **Trigger:** a sponsor pays for a consumer's access.
 - **Preconditions:** identical to `create_lease` — same service checks, same
   bounds, same escrow math.
-- **Effects:** `transfer(consumer → contract, rate_per_call × requested_calls)`.
+- **Effects:** `transfer(consumer → contract, rate_per_call x requested_calls)`.
   The **consumer's** balance is debited, exactly as in `create_lease`; the
   delegate pays only the transaction fee and holds no claim on the lease.
 - **Returns:** the new `lease_id` (same counter as `create_lease`).
@@ -1135,6 +1178,22 @@ employer, a treasury, or a build system paying for a team member).
 - **Notes:** settlement and revocation are unchanged — the provider settles
   against the lease, and the **consumer** owns the refund path, including for a
   lease they never paid the fee for.
+
+### `create_lease_for_with_reference`
+
+```rust
+pub fn create_lease_for_with_reference(
+    env: Env,
+    delegate: Address,
+    consumer: Address,
+    service_id: u64,
+    requested_calls: u32,
+    duration_secs: u64,
+    reference_hash: BytesN<32>,
+) -> Result<u64, Error>
+```
+
+Delegated equivalent of `create_lease_with_reference`.
 
 ### `set_usage_delegate`
 
@@ -1198,7 +1257,7 @@ Propose a settlement and open the consumer challenge window. No funds move yet.
   `verified_calls == allocated_calls`, and the service has no attestor.
 - **Effects:** persists `used_calls` and `settled = true`, then writes a
   `Settlement(lease_id)` entry with `state = Pending`, a gross earned amount of
-  `verified_calls × rate_per_call`, `payout = gross − protocol_fee`,
+  `verified_calls x rate_per_call`, `payout = gross − protocol_fee`,
   `refund = locked_deposit − gross` and
   `challengeable_until = now + CHALLENGE_WINDOW_SECS`. The rate is derived from
   `locked_deposit / allocated_calls`, so a later `update_service` cannot change
@@ -1277,6 +1336,15 @@ the service's registered `AttestorSet`.
   `AttestorNotConfigured`, `InsufficientAttestations`,
   `DuplicateAttestorSignature`, `UnknownAttestor`, `InvalidAttestorOrder`,
   `InvalidAttestorConfig`, plus the `settle_lease` settlement errors.
+
+### `finalize_settlements`
+
+```rust
+pub fn finalize_settlements(env: Env, lease_ids: Vec<u64>) -> Result<(), Error>
+```
+
+Release 1 to `MAX_FINALIZE_BATCH` pending proposals atomically. See
+`finalize_settlement` for the per-lease effects.
 
 ### `finalize_settlement`
 
@@ -1572,6 +1640,7 @@ and fee TTLs. Use `get_lease_bundle` when a combined read must never charge rent
 | `get_pending_admin` | `(env) -> Option<PendingAdminTransfer>` | pending hand-over, including an expired one, else `None` |
 | `get_token` | `(env) -> Result<Address, Error>` | escrow token, else `TokenNotSet` |
 | `get_protocol_fee` | `(env) -> (u32, Option<Address>)` | configured fee in basis points and its recipient; absent configuration reads `(0, None)` |
+| `get_protocol_constants` | `(env) -> ProtocolConstants` | all public timing, bound and fee constants compiled into the running Wasm |
 | `get_pending_upgrade` | `(env) -> Option<PendingUpgrade>` | queued hash and execution ledger, if any |
 | `version` | `(env) -> String` | version embedded by `contractmeta!` |
 | `schema_version` | `(env) -> Result<u32, Error>` | storage schema of the stored data (`0` = pre-versioning), else `NotInitialized` |
@@ -1619,6 +1688,7 @@ Start both views at zero with a limit from 1 to 100. Stop only at `done`.
 | `get_pending_admin` | `PendingAdmin` (instance) | no |
 | `get_token` | `Token` (instance) | no |
 | `get_protocol_fee` | `ProtocolFeeBps`, `FeeRecipient` (instance) | no |
+| `get_protocol_constants` | none (compiled constants) | no |
 | `get_pending_upgrade` | `PendingUpgrade` (instance) | no |
 | `version` | contract metadata only | no |
 | `schema_version` | `SchemaVersion` (instance) | no |
@@ -1681,6 +1751,11 @@ rejects a settled lease with `LeaseAlreadySettled` (7).
 > `next == 0` and `done == true`, not an error. This is a pure read: it extends no
 > TTL at all, neither the listed `Service` records nor the provider's own index
 > entry — see [protocol.md](protocol.md#the-provider-index).
+
+`get_protocol_constants` returns the public timing, bound and fee constants
+compiled into the running Wasm as a `ProtocolConstants` struct, so integrators
+read the live values instead of hardcoding numbers from documentation. It
+reads no storage and extends no TTL.
 
 `get_lease_bundle` reads one lease and returns a `LeaseBundle` struct:
 `lease`, `status`, `remaining_calls`, `locked_balance`, and `settlement`.
@@ -1829,6 +1904,25 @@ pub struct EarlyCancelPreview {
     pub verified_calls: u32,
     pub payout: i128,          // served calls, to the provider
     pub refund: i128,          // unused calls, to the consumer
+}
+
+/// Returned by `get_protocol_constants`; every public timing, bound and fee
+/// constant compiled into the running Wasm.
+pub struct ProtocolConstants {
+    pub settle_grace_period_secs: u64,
+    pub challenge_window_secs: u64,
+    pub upgrade_delay_secs: u64,
+    pub admin_transfer_window_secs: u64,
+    pub max_lease_duration_secs: u64,
+    pub max_lease_deposit: i128,
+    pub max_rate_per_call: i128,
+    pub max_protocol_fee_bps: u32,
+    pub basis_points_denominator: u32,
+    pub max_page_size: u32,
+    pub max_revoke_batch: u32,
+    pub max_bump_batch: u32,
+    pub max_finalize_batch: u32,
+    pub max_attestor_set_size: u32,
 }
 
 /// Returned by `services_for_provider`.
@@ -2177,6 +2271,7 @@ table together.
 | 55 | `DuplicateLeaseId` | A refund batch contains a repeated id. |
 | 56 | `DuplicateServiceId` | A service batch contains a repeated id. |
 | 57 | `ServiceLimitExceeded` | Requested calls or duration exceeds the service's configured lease limits. |
+| 58 | `InvalidAttestorKey` | The single-key attestor public key is all zeroes, which cannot verify any Ed25519 signature and would block every attested settlement. |
 <!-- END ABI_ERRORS -->
 
 ## Invoking with the Stellar CLI
